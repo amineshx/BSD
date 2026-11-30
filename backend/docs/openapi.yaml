@@ -3,8 +3,8 @@ info:
   title: CryptoBox API
   version: 1.0.0
   description: >-
-    Classical Caesar, monoalphabetic substitution, and columnar transposition
-    ciphers. Messages contain uppercase A-Z letters only. Send requests as JSON.
+    Classical Caesar, monoalphabetic substitution, columnar transposition, and
+    Vigenère ciphers. Send requests as JSON.
 servers:
   - url: /
 paths:
@@ -61,6 +61,201 @@ paths:
                 $ref: '#/components/schemas/Result'
               example:
                 result: ERQMRXU
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /api/vigenere/encrypt:
+    post:
+      operationId: encryptVigenere
+      summary: Encrypt with the Vigenère cipher
+      description: >-
+        Uppercases text and removes French accents. Spaces, punctuation, and
+        digits are preserved and do not consume key letters.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VigenereInput'
+            example:
+              message: ATTAQUE A L'AUBE
+              key: CLE
+      responses:
+        '200':
+          description: Encrypted message
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Result'
+              example:
+                result: CEXCBYG L P'CFFG
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /api/vigenere/decrypt:
+    post:
+      operationId: decryptVigenere
+      summary: Decrypt with the Vigenère cipher
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VigenereInput'
+            example:
+              message: CEXCBYG L P'CFFG
+              key: CLE
+      responses:
+        '200':
+          description: Decrypted message
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Result'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /api/vigenere/break:
+    post:
+      operationId: breakVigenere
+      summary: Estimate a Vigenère key with known length
+      description: >-
+        Keeps only letters, splits them into key-length columns, and assumes
+        the most frequent letter in each column encrypts E.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VigenereBreakInput'
+            example:
+              message: HSKHSKHSKHSKHSK
+              keyLength: 3
+      responses:
+        '200':
+          description: Estimated key and decrypted text
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VigenereBreakResult'
+              example:
+                key: DOG
+                plaintext: EEEEEEEEEEEEEE
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /api/vigenere/break/upload:
+    post:
+      operationId: breakVigenereFromFile
+      summary: Estimate a Vigenère key from an uploaded ciphertext file
+      description: >-
+        Upload a plain-text ciphertext file as multipart/form-data. Newlines,
+        spaces, and punctuation are ignored when building frequency columns.
+        Maximum uploaded file size is 1 MiB.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, keyLength]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: Plain-text file containing the ciphertext.
+                keyLength:
+                  type: integer
+                  minimum: 1
+                  description: Known length of the Vigenère key.
+      responses:
+        '200':
+          description: Estimated key and decrypted text
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VigenereBreakResult'
+              example:
+                key: BQWFEECZ
+                plaintext: LE MATIN, LE MARCHE DE LA VILLE SE REMPLIT TRES VITE.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '413':
+          description: Uploaded file exceeds 1 MiB
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/vigenere/solve/upload:
+    post:
+      operationId: solveVigenereFromFile
+      summary: Try Vigenère key lengths 2 through 10 from an uploaded file
+      description: >-
+        Upload a plain-text ciphertext file as multipart/form-data. The server
+        estimates and decrypts candidates for each key length from 2 through
+        10. Inspect the returned plaintexts to find the smallest readable one.
+        Maximum uploaded file size is 1 MiB.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: Plain-text file containing the ciphertext.
+      responses:
+        '200':
+          description: Key and decrypted plaintext candidates for lengths 2 through 10
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VigenereSolveResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '413':
+          description: Uploaded file exceeds the request size limit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/vigenere/solve:
+    post:
+      operationId: solveVigenere
+      summary: Decrypt Vigenère ciphertext or return breaker candidates
+      description: >-
+        Provide key to decrypt directly, keyLength to estimate and decrypt one
+        key, or neither to try key lengths 2 through 10. In trial mode, inspect
+        the plaintext candidates and choose the readable result.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VigenereSolveInput'
+            examples:
+              knownKey:
+                value:
+                  message: UPLIQTHW
+                  key: VGYAZX
+              knownLength:
+                value:
+                  message: HSKHSKHSKHSKHSK
+                  keyLength: 3
+              unknownLength:
+                value:
+                  message: HSKHSKHSKHSKHSK
+      responses:
+        '200':
+          description: One or more decryption candidates
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VigenereSolveResponse'
+              example:
+                candidates:
+                  - keyLength: 3
+                    key: DOG
+                    plaintext: EEEEEEEEEEEEEE
         '400':
           $ref: '#/components/responses/BadRequest'
   /health:
@@ -285,6 +480,68 @@ components:
               minLength: 1
               pattern: '^[A-Z]+$'
               description: Uppercase A-Z keyword.
+    VigenereInput:
+      type: object
+      required: [message, key]
+      properties:
+        message:
+          type: string
+          description: Text to normalize and transform; non-letters are preserved.
+        key:
+          type: string
+          minLength: 1
+          description: Keyword; only letters are used after uppercasing and accent removal.
+    VigenereBreakInput:
+      type: object
+      required: [message, keyLength]
+      properties:
+        message:
+          type: string
+          description: Ciphertext; non-letters are ignored when making columns.
+        keyLength:
+          type: integer
+          minimum: 1
+    VigenereSolveInput:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+          description: Ciphertext to decrypt or analyze.
+        key:
+          type: string
+          description: Known key; mutually exclusive with keyLength.
+        keyLength:
+          type: integer
+          minimum: 1
+          description: Known key length; mutually exclusive with key.
+    VigenereSolveResponse:
+      type: object
+      required: [candidates]
+      properties:
+        candidates:
+          type: array
+          items:
+            type: object
+            required: [key, plaintext]
+            properties:
+              keyLength:
+                type: integer
+                minimum: 1
+              key:
+                type: string
+                pattern: '^[A-Z]+$'
+              plaintext:
+                type: string
+    VigenereBreakResult:
+      type: object
+      required: [key, plaintext]
+      properties:
+        key:
+          type: string
+          pattern: '^[A-Z]+$'
+        plaintext:
+          type: string
     SubstitutionInput:
       allOf:
         - $ref: '#/components/schemas/MessageInput'

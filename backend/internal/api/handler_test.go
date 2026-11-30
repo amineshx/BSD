@@ -1,6 +1,8 @@
 package api
 
 import (
+	"bytes"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,6 +16,8 @@ func TestAPIEndpoints(t *testing.T) {
 		want string
 	}{
 		{"/api/caesar/encrypt", `{"message":"BONJOUR","key":3}`, `{"result":"ERQMRXU"}`},
+		{"/api/vigenere/encrypt", `{"message":"ATTAQUE A L'AUBE","key":"CLE"}`, `{"result":"CEXCBYG L P'CFFG"}`},
+		{"/api/vigenere/decrypt", `{"message":"CEXCBYG L P'CFFG","key":"CLE"}`, `{"result":"ATTAQUE A L'AUBE"}`},
 		{"/api/substitution/encrypt", `{"message":"ATTAQUE","key":"QWERTYUIOPASDFGHJKLZXCVBNM"}`, `{"result":"QZZQJXT"}`},
 		{"/api/transposition/encrypt", `{"message":"RENDEZVOUSAMIDI","key":"PORTE"}`, `{"result":"ESIEVMRZANOIDUD"}`},
 	}
@@ -26,6 +30,95 @@ func TestAPIEndpoints(t *testing.T) {
 				t.Fatalf("response = %d %s, want 200 containing %s", response.Code, response.Body.String(), tt.want)
 			}
 		})
+	}
+}
+
+func TestVigenereBreakerEndpoint(t *testing.T) {
+	body := `{"message":"HSKHSKHSKHSKHSKHSKHSKHSKHSKHSKHSK","keyLength":3}`
+	request := httptest.NewRequest(http.MethodPost, "/api/vigenere/break", strings.NewReader(body))
+	response := httptest.NewRecorder()
+	NewRouter().ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"key":"DOG"`) || !strings.Contains(response.Body.String(), `"plaintext":"EEEE`) {
+		t.Fatalf("breaker response = %d %s, want key DOG and decrypted plaintext", response.Code, response.Body.String())
+	}
+}
+
+func TestVigenereBreakerUploadEndpoint(t *testing.T) {
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	if err := writer.WriteField("keyLength", "3"); err != nil {
+		t.Fatal(err)
+	}
+	file, err := writer.CreateFormFile("file", "ciphertext.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.Write([]byte("HSKHSKHSKHSKHSKHSK\nHSKHSKHSKHSKHSKHSK")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	request := httptest.NewRequest(http.MethodPost, "/api/vigenere/break/upload", &body)
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+	response := httptest.NewRecorder()
+	NewRouter().ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"key":"DOG"`) || !strings.Contains(response.Body.String(), `"plaintext":"EEEE`) {
+		t.Fatalf("upload breaker response = %d %s, want key DOG and decrypted plaintext", response.Code, response.Body.String())
+	}
+}
+
+func TestVigenereSolveUploadEndpointTriesLengths(t *testing.T) {
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	file, err := writer.CreateFormFile("file", "ciphertext.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.Write([]byte("HSKHSKHSKHSKHSKHSKHSKHSKHSKHSKHSK")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	request := httptest.NewRequest(http.MethodPost, "/api/vigenere/solve/upload", &body)
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+	response := httptest.NewRecorder()
+	NewRouter().ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"keyLength":3`) || !strings.Contains(response.Body.String(), `"key":"DOG"`) || !strings.Contains(response.Body.String(), `"plaintext":"EEEE`) {
+		t.Fatalf("upload solver response = %d %s, want length-3 DOG candidate and plaintext", response.Code, response.Body.String())
+	}
+}
+
+func TestVigenereSolverEndpointWithKnownKey(t *testing.T) {
+	body := `{"message":"UPLIQTHW","key":"VGYAZX"}`
+	request := httptest.NewRequest(http.MethodPost, "/api/vigenere/solve", strings.NewReader(body))
+	response := httptest.NewRecorder()
+	NewRouter().ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"plaintext":"ZJNIRWMQ"`) {
+		t.Fatalf("solver response = %d %s, want decrypted flag", response.Code, response.Body.String())
+	}
+}
+
+func TestVigenereSolverEndpointWithKnownLength(t *testing.T) {
+	body := `{"message":"HSKHSKHSKHSKHSKHSKHSKHSKHSKHSKHSK","keyLength":3}`
+	request := httptest.NewRequest(http.MethodPost, "/api/vigenere/solve", strings.NewReader(body))
+	response := httptest.NewRecorder()
+	NewRouter().ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"key":"DOG"`) || !strings.Contains(response.Body.String(), `"plaintext":"EEEE`) {
+		t.Fatalf("solver response = %d %s, want key DOG and plaintext", response.Code, response.Body.String())
+	}
+}
+
+func TestVigenereSolverEndpointTriesUnknownLength(t *testing.T) {
+	body := `{"message":"HSKHSKHSKHSKHSKHSKHSKHSKHSKHSKHSK"}`
+	request := httptest.NewRequest(http.MethodPost, "/api/vigenere/solve", strings.NewReader(body))
+	response := httptest.NewRecorder()
+	NewRouter().ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"keyLength":3`) || !strings.Contains(response.Body.String(), `"key":"DOG"`) {
+		t.Fatalf("solver response = %d %s, want length-3 DOG candidate", response.Code, response.Body.String())
 	}
 }
 

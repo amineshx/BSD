@@ -142,3 +142,72 @@ func TestCaesarPublicOperations(t *testing.T) {
 		t.Fatalf("BruteForceCaesar() did not include expected key 3 result: %#v", candidates)
 	}
 }
+
+func TestVigenereExamplesAndNormalization(t *testing.T) {
+	tests := []struct {
+		message string
+		key     string
+		want    string
+	}{
+		{"ATTAQUE A L'AUBE", "CLE", "CEXCBYG L P'CFFG"},
+		{"LA CLE, 14H", "TP", "EP VAX, 14W"},
+	}
+	for _, tt := range tests {
+		got, err := EncryptVigenere(tt.message, tt.key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != tt.want {
+			t.Errorf("EncryptVigenere(%q, %q) = %q, want %q", tt.message, tt.key, got, tt.want)
+		}
+		decoded, err := DecryptVigenere(got, tt.key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if decoded != tt.message {
+			t.Errorf("DecryptVigenere() = %q, want %q", decoded, tt.message)
+		}
+	}
+	got, err := EncryptVigenere("Clé à l'école", "Vélo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "XPP O G'INCGI" {
+		t.Errorf("accent normalization = %q, want %q", got, "XPP O G'INCGI")
+	}
+}
+
+func TestBreakVigenereKnownLength(t *testing.T) {
+	const key = "DOG"
+	plaintext := "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE"
+	ciphertext, err := EncryptVigenere(plaintext, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := BreakVigenere(ciphertext, len(key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != key {
+		t.Fatalf("BreakVigenere() = %q, want %q", got, key)
+	}
+	decoded, err := DecryptVigenere(ciphertext, got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded != plaintext {
+		t.Fatalf("decrypted result = %q, want %q", decoded, plaintext)
+	}
+}
+
+func TestVigenereRejectsEmptyKeyAndInvalidBreakerLength(t *testing.T) {
+	if _, err := EncryptVigenere("HELLO", "123!"); err == nil {
+		t.Fatal("expected an empty normalized key to be rejected")
+	}
+	if _, err := BreakVigenere("ABC", 0); err == nil {
+		t.Fatal("expected a non-positive key length to be rejected")
+	}
+	if _, err := BreakVigenere("ABC", 4); err == nil {
+		t.Fatal("expected key length greater than letter count to be rejected")
+	}
+}

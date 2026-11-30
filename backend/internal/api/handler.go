@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"github.com/amineshx/BSD/cipher"
@@ -28,6 +29,27 @@ type caesarRequest struct {
 	Key     int    `json:"key"`
 }
 
+type vigenereBreakRequest struct {
+	Message   string `json:"message"`
+	KeyLength int    `json:"keyLength"`
+}
+
+type vigenereSolveRequest struct {
+	Message   string `json:"message"`
+	Key       string `json:"key,omitempty"`
+	KeyLength *int   `json:"keyLength,omitempty"`
+}
+
+type vigenereSolveCandidate struct {
+	Key       string `json:"key"`
+	KeyLength *int   `json:"keyLength,omitempty"`
+	Plaintext string `json:"plaintext"`
+}
+
+type vigenereSolveResponse struct {
+	Candidates []vigenereSolveCandidate `json:"candidates"`
+}
+
 type solveRequest struct {
 	Message          string `json:"message"`
 	SubstitutionKey  string `json:"substitutionKey"`
@@ -46,6 +68,11 @@ type solveResponse struct {
 
 type resultResponse struct {
 	Result string `json:"result"`
+}
+
+type vigenereBreakResponse struct {
+	Key       string `json:"key"`
+	Plaintext string `json:"plaintext"`
 }
 
 type errorResponse struct {
@@ -123,6 +150,14 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 		handleSolve(w, r)
 		return
 	}
+	if strings.Trim(r.URL.Path, "/") == "api/vigenere/break/upload" {
+		handleVigenereBreakUpload(w, r)
+		return
+	}
+	if strings.Trim(r.URL.Path, "/") == "api/vigenere/solve/upload" {
+		handleVigenereSolveUpload(w, r)
+		return
+	}
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 	if len(parts) != 3 || parts[0] != "api" {
 		writeJSON(w, http.StatusNotFound, errorResponse{Error: "unknown API endpoint"})
@@ -154,6 +189,37 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, candidates)
+	case "vigenere/encrypt", "vigenere/decrypt":
+		var request keyedRequest
+		if !decodeRequest(w, r, &request) {
+			return
+		}
+		var result string
+		var err error
+		if operation == "encrypt" {
+			result, err = cipher.EncryptVigenere(request.Message, request.Key)
+		} else {
+			result, err = cipher.DecryptVigenere(request.Message, request.Key)
+		}
+		writeResultOrError(w, result, err)
+	case "vigenere/break":
+		var request vigenereBreakRequest
+		if !decodeRequest(w, r, &request) {
+			return
+		}
+		key, err := cipher.BreakVigenere(request.Message, request.KeyLength)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
+			return
+		}
+		plaintext, err := cipher.DecryptVigenere(request.Message, key)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, vigenereBreakResponse{Key: key, Plaintext: plaintext})
+	case "vigenere/solve":
+		handleVigenereSolve(w, r)
 	case "substitution/encrypt", "substitution/decrypt", "transposition/encrypt", "transposition/decrypt":
 		var request keyedRequest
 		if !decodeRequest(w, r, &request) {
@@ -179,6 +245,163 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSON(w, http.StatusNotFound, errorResponse{Error: "unknown API endpoint"})
 	}
+}
+
+func handleVigenereBreakUpload(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
+	if err := r.ParseMultipartForm(1 << 20); err != nil {
+		var maxBytesError *http.MaxBytesError
+		if errors.As(err, &maxBytesError) {
+			writeJSON(w, http.StatusRequestEntityTooLarge, errorResponse{Error: "multipart request exceeds the 2 MiB limit"})
+			return
+		}
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "invalid multipart form: " + err.Error()})
+		return
+	}
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
+	}
+
+	keyLength, err := strconv.Atoi(r.FormValue("keyLength"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "keyLength must be a positive integer"})
+		return
+	}
+	file, _, err := r.FormFile("file")
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "a ciphertext text file is required in the 'file' field"})
+		return
+	}
+	defer file.Close()
+
+	content, err := io.ReadAll(io.LimitReader(file, (1<<20)+1))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "could not read uploaded file"})
+		return
+	}
+	if len(content) > 1<<20 {
+		writeJSON(w, http.StatusRequestEntityTooLarge, errorResponse{Error: "uploaded file exceeds the 1 MiB limit"})
+		return
+	}
+	key, err := cipher.BreakVigenere(string(content), keyLength)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
+		return
+	}
+	plaintext, err := cipher.DecryptVigenere(string(content), key)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, vigenereBreakResponse{Key: key, Plaintext: plaintext})
+}
+
+func handleVigenereSolveUpload(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
+	if err := r.ParseMultipartForm(1 << 20); err != nil {
+		var maxBytesError *http.MaxBytesError
+		if errors.As(err, &maxBytesError) {
+			writeJSON(w, http.StatusRequestEntityTooLarge, errorResponse{Error: "multipart request exceeds the 2 MiB limit"})
+			return
+		}
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "invalid multipart form: " + err.Error()})
+		return
+	}
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
+	}
+	file, _, err := r.FormFile("file")
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "a ciphertext text file is required in the 'file' field"})
+		return
+	}
+	defer file.Close()
+
+	content, err := io.ReadAll(io.LimitReader(file, (1<<20)+1))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "could not read uploaded file"})
+		return
+	}
+	if len(content) > 1<<20 {
+		writeJSON(w, http.StatusRequestEntityTooLarge, errorResponse{Error: "uploaded file exceeds the 1 MiB limit"})
+		return
+	}
+
+	candidates := make([]vigenereSolveCandidate, 0, 9)
+	for keyLength := 2; keyLength <= 10; keyLength++ {
+		key, err := cipher.BreakVigenere(string(content), keyLength)
+		if err != nil {
+			continue
+		}
+		plaintext, err := cipher.DecryptVigenere(string(content), key)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
+			return
+		}
+		length := keyLength
+		candidates = append(candidates, vigenereSolveCandidate{
+			Key:       key,
+			KeyLength: &length,
+			Plaintext: plaintext,
+		})
+	}
+	if len(candidates) == 0 {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "ciphertext must contain at least 2 letters"})
+		return
+	}
+	writeJSON(w, http.StatusOK, vigenereSolveResponse{Candidates: candidates})
+}
+
+func handleVigenereSolve(w http.ResponseWriter, r *http.Request) {
+	var request vigenereSolveRequest
+	if !decodeRequest(w, r, &request) {
+		return
+	}
+	if request.Key != "" && request.KeyLength != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "provide either key or keyLength, not both"})
+		return
+	}
+
+	candidates := make([]vigenereSolveCandidate, 0, 9)
+	if request.Key != "" {
+		plaintext, err := cipher.DecryptVigenere(request.Message, request.Key)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
+			return
+		}
+		candidates = append(candidates, vigenereSolveCandidate{Key: request.Key, Plaintext: plaintext})
+	} else {
+		firstLength, lastLength := 2, 10
+		if request.KeyLength != nil {
+			firstLength, lastLength = *request.KeyLength, *request.KeyLength
+		}
+		for keyLength := firstLength; keyLength <= lastLength; keyLength++ {
+			key, err := cipher.BreakVigenere(request.Message, keyLength)
+			if err != nil {
+				if request.KeyLength != nil {
+					writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
+					return
+				}
+				continue
+			}
+			plaintext, err := cipher.DecryptVigenere(request.Message, key)
+			if err != nil {
+				writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
+				return
+			}
+			length := keyLength
+			candidates = append(candidates, vigenereSolveCandidate{
+				Key:       key,
+				KeyLength: &length,
+				Plaintext: plaintext,
+			})
+		}
+	}
+	if len(candidates) == 0 {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "ciphertext must contain enough letters for a key length from 2 through 10"})
+		return
+	}
+	writeJSON(w, http.StatusOK, vigenereSolveResponse{Candidates: candidates})
 }
 
 func handleSolve(w http.ResponseWriter, r *http.Request) {
