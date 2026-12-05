@@ -33,6 +33,69 @@ func TestAPIEndpoints(t *testing.T) {
 	}
 }
 
+func TestTP3RSAAndSHA256Endpoints(t *testing.T) {
+	tests := []struct {
+		path string
+		body string
+		want []string
+	}{
+		{"/api/rsa/keygen", `{"p":5,"q":11,"e":3}`, []string{`"n":55`, `"phi":40`, `"d":27`}},
+		{"/api/rsa/encrypt", `{"message":"BSD","n":55,"e":3}`, []string{`"ciphertext":[1,2,27]`}},
+		{"/api/rsa/decrypt", `{"ciphertext":[2597,1443,5445,478,933,5382,2597,4370],"n":8777,"d":3533}`, []string{`"plaintext":"MXLOZPMY"`}},
+		{"/api/rsa/crack", `{"n":6887,"e":19,"ciphertext":[761,1084,1084,876,6714,5313,1967,2031]}`, []string{`"p":71`, `"q":97`, `"e":19`, `"d":5659`, `"plaintext":"XKKCPWIG"`}},
+		{"/api/sha256/text", `{"text":"abc"}`, []string{`ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad`}},
+		{"/api/sha256/bruteforce", `{"sha256":"65ce8432efe23ab9227869daae21058793f70fa7672ce9ebed2b79fcce5fd7e7"}`, []string{`"password":"GYIV"`}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.path, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodPost, tt.path, strings.NewReader(tt.body))
+			response := httptest.NewRecorder()
+			NewRouter().ServeHTTP(response, request)
+			if response.Code != http.StatusOK {
+				t.Fatalf("response = %d %s", response.Code, response.Body.String())
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(response.Body.String(), want) {
+					t.Errorf("response %s does not contain %s", response.Body.String(), want)
+				}
+			}
+		})
+	}
+}
+
+func TestSHA256FileUploadAndCompareEndpoints(t *testing.T) {
+	makeUpload := func(path string, fields map[string]string) *httptest.ResponseRecorder {
+		var body bytes.Buffer
+		writer := multipart.NewWriter(&body)
+		for field, content := range fields {
+			part, err := writer.CreateFormFile(field, field+".txt")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := part.Write([]byte(content)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		request := httptest.NewRequest(http.MethodPost, path, &body)
+		request.Header.Set("Content-Type", writer.FormDataContentType())
+		response := httptest.NewRecorder()
+		NewRouter().ServeHTTP(response, request)
+		return response
+	}
+
+	fileResponse := makeUpload("/api/sha256/file", map[string]string{"file": "abc"})
+	if fileResponse.Code != http.StatusOK || !strings.Contains(fileResponse.Body.String(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") {
+		t.Fatalf("file hash response = %d %s", fileResponse.Code, fileResponse.Body.String())
+	}
+	compareResponse := makeUpload("/api/sha256/compare", map[string]string{"firstFile": "same", "secondFile": "same"})
+	if compareResponse.Code != http.StatusOK || !strings.Contains(compareResponse.Body.String(), `"identical":true`) {
+		t.Fatalf("file comparison response = %d %s", compareResponse.Code, compareResponse.Body.String())
+	}
+}
+
 func TestVigenereBreakerEndpoint(t *testing.T) {
 	body := `{"message":"HSKHSKHSKHSKHSKHSKHSKHSKHSKHSKHSK","keyLength":3}`
 	request := httptest.NewRequest(http.MethodPost, "/api/vigenere/break", strings.NewReader(body))
@@ -184,6 +247,27 @@ func TestSwaggerDocumentationRoutes(t *testing.T) {
 				t.Fatalf("documentation response does not contain %q", tt.contains)
 			}
 		})
+	}
+}
+
+func TestSwaggerDocumentsTP3ChallengeEndpointsAndExamples(t *testing.T) {
+	request := httptest.NewRequest(http.MethodGet, "/openapi.yaml", nil)
+	response := httptest.NewRecorder()
+	NewRouter().ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("OpenAPI status = %d", response.Code)
+	}
+	for _, expected := range []string{
+		"TP3 Flag RSA",
+		"TP3 Flag casse RSA",
+		"TP3 Bonus",
+		"plaintext: MXLOZPMY",
+		"plaintext: XKKCPWIG",
+		"password: GYIV",
+	} {
+		if !strings.Contains(response.Body.String(), expected) {
+			t.Errorf("OpenAPI spec missing %q", expected)
+		}
 	}
 }
 

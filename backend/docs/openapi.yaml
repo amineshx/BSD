@@ -3,13 +3,23 @@ info:
   title: CryptoBox API
   version: 1.0.0
   description: >-
-    Classical Caesar, monoalphabetic substitution, columnar transposition, and
-    Vigenère ciphers. Send requests as JSON.
+    TP1 classical ciphers, TP2 Vigenère, and TP3 educational toy RSA and
+    SHA-256 operations. Send requests as JSON unless a file upload is specified.
 servers:
   - url: /
+tags:
+  - name: TP1 · Classical ciphers
+    description: Caesar, substitution, transposition, and the TP1 layered solver.
+  - name: TP2 · Vigenère
+    description: Vigenère encryption, decryption, key estimation, and solve routes.
+  - name: TP3 · RSA and SHA-256
+    description: Toy RSA operations and SHA-256 text/file utilities.
+  - name: General
+    description: Service health and operational endpoints.
 paths:
   /api/solve:
     post:
+      tags: [TP1 · Classical ciphers]
       operationId: solveLayeredMessage
       summary: Decrypt a substitution → transposition → Caesar message
       description: >-
@@ -41,6 +51,7 @@ paths:
           $ref: '#/components/responses/BadRequest'
   /api/caesar/encrypt:
     post:
+      tags: [TP1 · Classical ciphers]
       operationId: encryptCaesar
       summary: Encrypt with the Caesar cipher
       requestBody:
@@ -65,6 +76,7 @@ paths:
           $ref: '#/components/responses/BadRequest'
   /api/vigenere/encrypt:
     post:
+      tags: [TP2 · Vigenère]
       operationId: encryptVigenere
       summary: Encrypt with the Vigenère cipher
       description: >-
@@ -92,6 +104,7 @@ paths:
           $ref: '#/components/responses/BadRequest'
   /api/vigenere/decrypt:
     post:
+      tags: [TP2 · Vigenère]
       operationId: decryptVigenere
       summary: Decrypt with the Vigenère cipher
       requestBody:
@@ -114,6 +127,7 @@ paths:
           $ref: '#/components/responses/BadRequest'
   /api/vigenere/break:
     post:
+      tags: [TP2 · Vigenère]
       operationId: breakVigenere
       summary: Estimate a Vigenère key with known length
       description: >-
@@ -142,6 +156,7 @@ paths:
           $ref: '#/components/responses/BadRequest'
   /api/vigenere/break/upload:
     post:
+      tags: [TP2 · Vigenère]
       operationId: breakVigenereFromFile
       summary: Estimate a Vigenère key from an uploaded ciphertext file
       description: >-
@@ -184,6 +199,7 @@ paths:
                 $ref: '#/components/schemas/Error'
   /api/vigenere/solve/upload:
     post:
+      tags: [TP2 · Vigenère]
       operationId: solveVigenereFromFile
       summary: Try Vigenère key lengths 2 through 10 from an uploaded file
       description: >-
@@ -220,6 +236,7 @@ paths:
                 $ref: '#/components/schemas/Error'
   /api/vigenere/solve:
     post:
+      tags: [TP2 · Vigenère]
       operationId: solveVigenere
       summary: Decrypt Vigenère ciphertext or return breaker candidates
       description: >-
@@ -258,8 +275,230 @@ paths:
                     plaintext: EEEEEEEEEEEEEE
         '400':
           $ref: '#/components/responses/BadRequest'
+  /api/rsa/keygen:
+    post:
+      tags: [TP3 · RSA and SHA-256]
+      operationId: generateToyRSAKey
+      summary: Generate a toy RSA key from p, q, and e
+      description: Educational implementation only; modulus is limited to 10,000,000.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RSAKeyInput'
+            example:
+              p: 5
+              q: 11
+              e: 3
+      responses:
+        '200':
+          description: RSA values n, phi, and d
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RSAKey'
+              example:
+                p: 5
+                q: 11
+                n: 55
+                phi: 40
+                e: 3
+                d: 27
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /api/rsa/encrypt:
+    post:
+      tags: [TP3 · RSA and SHA-256]
+      operationId: encryptRSA
+      summary: Encrypt an uppercase A-Z message, one letter per block
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RSAEncryptInput'
+            example:
+              message: BSD
+              n: 55
+              e: 3
+      responses:
+        '200':
+          description: Numeric ciphertext blocks
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RSACiphertext'
+              example:
+                ciphertext: [1, 2, 27]
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /api/rsa/decrypt:
+    post:
+      tags: [TP3 · RSA and SHA-256]
+      operationId: decryptRSA
+      summary: 'TP3 Flag RSA · decrypt with the supplied private key'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RSADecryptInput'
+            example:
+              ciphertext: [2597, 1443, 5445, 478, 933, 5382, 2597, 4370]
+              n: 8777
+              d: 3533
+      responses:
+        '200':
+          description: Decrypted uppercase message
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RSAPlaintext'
+              example:
+                plaintext: MXLOZPMY
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /api/rsa/crack:
+    post:
+      tags: [TP3 · RSA and SHA-256]
+      operationId: crackToyRSA
+      summary: 'TP3 Flag casse RSA · factor the public modulus and decrypt'
+      description: Educational trial division, limited to n <= 10,000,000.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RSACrackInput'
+            example:
+              n: 6887
+              e: 19
+              ciphertext: [761, 1084, 1084, 876, 6714, 5313, 1967, 2031]
+      responses:
+        '200':
+          description: Factors, private exponent, and decrypted message
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RSACrackResult'
+              example:
+                p: 71
+                q: 97
+                n: 6887
+                phi: 6720
+                e: 19
+                d: 5659
+                plaintext: XKKCPWIG
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /api/sha256/text:
+    post:
+      tags: [TP3 · RSA and SHA-256]
+      operationId: hashTextSHA256
+      summary: Calculate SHA-256 of text
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SHA256TextInput'
+            example:
+              text: abc
+      responses:
+        '200':
+          description: Lowercase hexadecimal SHA-256 digest
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SHA256Digest'
+              example:
+                sha256: ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+  /api/sha256/file:
+    post:
+      tags: [TP3 · RSA and SHA-256]
+      operationId: hashFileSHA256
+      summary: Calculate SHA-256 of an uploaded file
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '200':
+          description: Lowercase hexadecimal SHA-256 digest
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SHA256Digest'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /api/sha256/compare:
+    post:
+      tags: [TP3 · RSA and SHA-256]
+      operationId: compareFilesSHA256
+      summary: Compare two uploaded files by SHA-256
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [firstFile, secondFile]
+              properties:
+                firstFile:
+                  type: string
+                  format: binary
+                secondFile:
+                  type: string
+                  format: binary
+      responses:
+        '200':
+          description: Whether file contents match and both digests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SHA256CompareResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /api/sha256/bruteforce:
+    post:
+      tags: [TP3 · RSA and SHA-256]
+      operationId: findFourLetterPassword
+      summary: 'TP3 Bonus · find the four-letter password matching the digest'
+      description: Exhaustively checks only the fixed A-Z four-letter challenge space.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SHA256Digest'
+            example:
+              sha256: 65ce8432efe23ab9227869daae21058793f70fa7672ce9ebed2b79fcce5fd7e7
+      responses:
+        '200':
+          description: Matching uppercase password
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SHA256Password'
+              example:
+                password: GYIV
+        '404':
+          description: No password in the fixed challenge search space matches
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /health:
     get:
+      tags: [General]
       operationId: healthCheck
       summary: Check backend availability
       responses:
@@ -276,6 +515,7 @@ paths:
                     enum: [ok]
   /api/caesar/decrypt:
     post:
+      tags: [TP1 · Classical ciphers]
       operationId: decryptCaesar
       summary: Decrypt with the Caesar cipher
       requestBody:
@@ -298,6 +538,7 @@ paths:
           $ref: '#/components/responses/BadRequest'
   /api/caesar/bruteforce:
     post:
+      tags: [TP1 · Classical ciphers]
       operationId: bruteForceCaesar
       summary: Try all 25 non-identity Caesar keys
       requestBody:
@@ -321,6 +562,7 @@ paths:
           $ref: '#/components/responses/BadRequest'
   /api/substitution/encrypt:
     post:
+      tags: [TP1 · Classical ciphers]
       operationId: encryptSubstitution
       summary: Encrypt with a 26-letter substitution alphabet
       requestBody:
@@ -345,6 +587,7 @@ paths:
           $ref: '#/components/responses/BadRequest'
   /api/substitution/decrypt:
     post:
+      tags: [TP1 · Classical ciphers]
       operationId: decryptSubstitution
       summary: Decrypt with a 26-letter substitution alphabet
       requestBody:
@@ -364,6 +607,7 @@ paths:
           $ref: '#/components/responses/BadRequest'
   /api/transposition/encrypt:
     post:
+      tags: [TP1 · Classical ciphers]
       operationId: encryptTransposition
       summary: Encrypt with columnar transposition
       description: The final row is padded with X when needed.
@@ -389,6 +633,7 @@ paths:
           $ref: '#/components/responses/BadRequest'
   /api/transposition/decrypt:
     post:
+      tags: [TP1 · Classical ciphers]
       operationId: decryptTransposition
       summary: Decrypt with columnar transposition
       description: >-
@@ -542,6 +787,91 @@ components:
           pattern: '^[A-Z]+$'
         plaintext:
           type: string
+    RSAKeyInput:
+      type: object
+      required: [p, q, e]
+      properties:
+        p: {type: integer, minimum: 2}
+        q: {type: integer, minimum: 2}
+        e: {type: integer, minimum: 2}
+    RSAKey:
+      type: object
+      required: [p, q, n, phi, e, d]
+      properties:
+        p: {type: integer}
+        q: {type: integer}
+        n: {type: integer}
+        phi: {type: integer}
+        e: {type: integer}
+        d: {type: integer}
+    RSAEncryptInput:
+      type: object
+      required: [message, n, e]
+      properties:
+        message: {type: string, pattern: '^[A-Z]*$', description: A-Z text, one letter per numeric block.}
+        n: {type: integer, minimum: 26, maximum: 10000000}
+        e: {type: integer, minimum: 1}
+    RSADecryptInput:
+      type: object
+      required: [ciphertext, n, d]
+      properties:
+        ciphertext:
+          type: array
+          items: {type: integer, minimum: 0}
+        n: {type: integer, minimum: 26, maximum: 10000000}
+        d: {type: integer, minimum: 1}
+    RSACrackInput:
+      type: object
+      required: [ciphertext, n, e]
+      properties:
+        ciphertext:
+          type: array
+          items: {type: integer, minimum: 0}
+        n: {type: integer, minimum: 26, maximum: 10000000}
+        e: {type: integer, minimum: 2}
+    RSACiphertext:
+      type: object
+      required: [ciphertext]
+      properties:
+        ciphertext:
+          type: array
+          items: {type: integer}
+    RSAPlaintext:
+      type: object
+      required: [plaintext]
+      properties:
+        plaintext: {type: string}
+    RSACrackResult:
+      allOf:
+        - $ref: '#/components/schemas/RSAKey'
+        - type: object
+          required: [plaintext]
+          properties:
+            plaintext: {type: string}
+    SHA256TextInput:
+      type: object
+      required: [text]
+      properties:
+        text: {type: string}
+    SHA256Digest:
+      type: object
+      required: [sha256]
+      properties:
+        sha256:
+          type: string
+          pattern: '^[A-Fa-f0-9]{64}$'
+    SHA256CompareResult:
+      type: object
+      required: [identical, firstHash, secondHash]
+      properties:
+        identical: {type: boolean}
+        firstHash: {type: string}
+        secondHash: {type: string}
+    SHA256Password:
+      type: object
+      required: [password]
+      properties:
+        password: {type: string, pattern: '^[A-Z]{4}$'}
     SubstitutionInput:
       allOf:
         - $ref: '#/components/schemas/MessageInput'

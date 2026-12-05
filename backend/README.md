@@ -1,55 +1,84 @@
-# CryptoBox
+# CryptoBox Backend
 
-CryptoBox est une API Go de chiffrements classiques. Elle contient les modules César, substitution, transposition et Vigenère, avec des endpoints de chiffrement/déchiffrement et des endpoints solveur.
+CryptoBox is a Go REST API for the TP1, TP2, and TP3 classical-cryptography exercises. The Swagger UI groups operations by TP tags so frontend work can target each assignment separately.
 
-## Lancer le serveur
+## Run and test
 
-Depuis le dossier `backend` :
+From the `backend` directory:
 
 ```sh
 go run ./cmd/cryptobox
 ```
 
-Le serveur écoute sur `http://localhost:8080`. La variable `PORT` permet de choisir un autre port. La documentation interactive est disponible sur `/docs/` et le contrat OpenAPI sur `/openapi.yaml`.
-
-Lancer les tests :
+The API listens on `http://localhost:8080` by default; set `PORT` to change it. Swagger UI is at `/docs/`, and the OpenAPI contract is at `/openapi.yaml`.
 
 ```sh
 go test ./...
 ```
 
-## Vigenère — conventions
+## Swagger organization
 
-Les opérations Vigenère mettent le texte en majuscules et retirent les accents français (par exemple `Clé à l'école` devient `CLE A L'ECOLE`). Les espaces, chiffres et signes de ponctuation sont conservés sans consommer de lettre de clé. La clé est normalisée de la même façon et seuls ses caractères A–Z sont utilisés.
+- **TP1 · Classical ciphers** — Caesar, substitution, transposition, and layered solver.
+- **TP2 · Vigenère** — encrypt/decrypt, known-length breaker, solve candidates, and file-upload variants.
+- **TP3 · RSA and SHA-256** — toy RSA keygen/encrypt/decrypt/crack, SHA-256 text/file/compare, and the bounded password challenge search.
+- **General** — health check.
 
-Pour une lettre de texte de rang `P` et une lettre de clé de rang `K` (A = 0, …, Z = 25) :
+## TP1 · Classical ciphers
 
-- chiffrement : `C = (P + K) mod 26` ;
-- déchiffrement : `P = (C - K + 26) mod 26`.
+Messages for Caesar, substitution, and transposition use uppercase A–Z. Caesar supports integer shifts. Substitution uses a 26-letter permutation. Columnar transposition pads with X; its decrypt endpoint accepts `originalLength` when preserving trailing X characters matters. The `/api/solve` endpoint reverses substitution → transposition → Caesar and returns the Caesar candidates.
 
-Les fonctions publiques sont `cipher.EncryptVigenere(message, key)` et `cipher.DecryptVigenere(message, key)`. Elles traitent uniquement les lettres comme des caractères chiffrables ; la position de clé est avancée après chaque lettre A–Z.
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /api/caesar/encrypt`, `POST /api/caesar/decrypt` | Apply/reverse a Caesar shift |
+| `POST /api/caesar/bruteforce` | Return the 25 non-identity Caesar candidates |
+| `POST /api/substitution/encrypt`, `POST /api/substitution/decrypt` | Apply/reverse a substitution alphabet |
+| `POST /api/transposition/encrypt`, `POST /api/transposition/decrypt` | Apply/reverse columnar transposition |
+| `POST /api/solve` | Solve the TP1 layered cipher |
 
-## Casseur Vigenère à longueur connue
+## TP2 · Vigenère
 
-`cipher.BreakVigenere(ciphertext, keyLength)` applique l'algorithme demandé dans le TP : il retire les caractères qui ne sont pas des lettres, répartit les lettres dans `keyLength` colonnes, repère la lettre la plus fréquente de chaque colonne et suppose qu'elle chiffre E. Le décalage entre cette lettre et E donne la lettre de clé. La clé obtenue peut ensuite être passée à `cipher.DecryptVigenere`.
+Text is uppercased, French accents are removed, and non-letters (spaces, punctuation, and digits) are copied without consuming a key character. `cipher.EncryptVigenere` uses $C=(P+K)\bmod 26$ and `cipher.DecryptVigenere` uses $P=(C-K+26)\bmod 26$ with A = 0.
 
-Cette méthode correspond au barème du TP et fonctionne mieux sur un texte français suffisamment long. Comme toute estimation fondée uniquement sur la fréquence maximale, elle peut être imprécise pour des textes courts ou atypiques ; vérifier la lisibilité du texte déchiffré est nécessaire.
+`cipher.BreakVigenere` follows the assignment's known-length frequency method: remove non-letters, split into key-length columns, assume the most frequent letter in each column encrypts E, and derive the key shift. This is a simple educational estimate; short or atypical text may need manual review.
 
-## API Vigenère
-
-Toutes les routes utilisent `POST` avec un corps JSON.
-
-| Route | Corps de requête | Réponse |
+| Endpoint | Request | Result |
 | --- | --- | --- |
-| `/api/vigenere/encrypt` | `{"message":"ATTAQUE A L'AUBE","key":"CLE"}` | `{"result":"CEXCBYG L P'CFFG"}` |
-| `/api/vigenere/decrypt` | `{"message":"CEXCBYG L P'CFFG","key":"CLE"}` | `{"result":"ATTAQUE A L'AUBE"}` |
-| `/api/vigenere/break` | `{"message":"<texte chiffré>","keyLength":8}` | Clé estimée et texte déchiffré |
-| `/api/vigenere/break/upload` | `multipart/form-data`: `file` + `keyLength` | Clé estimée et texte déchiffré |
-| `/api/vigenere/solve/upload` | `multipart/form-data`: `file` | Candidats clé + texte déchiffré pour L = 2 à 10 |
-| `/api/vigenere/solve` | `{"message":"UPLIQTHW","key":"VGYAZX"}` | Renvoie des candidats avec clé et texte déchiffré |
+| `POST /api/vigenere/encrypt`, `POST /api/vigenere/decrypt` | JSON `{message, key}` | `{result}` |
+| `POST /api/vigenere/break` | JSON `{message, keyLength}` | Estimated `{key, plaintext}` |
+| `POST /api/vigenere/break/upload` | Multipart `file`, `keyLength` | Estimated `{key, plaintext}` |
+| `POST /api/vigenere/solve` | JSON `{message}` / `{message, keyLength}` / `{message, key}` | Candidate key and plaintext list or direct decrypt candidate |
+| `POST /api/vigenere/solve/upload` | Multipart `file` | Candidate keys and plaintexts for lengths 2–10 |
 
-Le solveur accepte trois modes : fournir `key` pour déchiffrer directement, fournir `keyLength` pour estimer une clé et déchiffrer, ou omettre les deux pour essayer les longueurs 2 à 10. Dans le dernier mode, choisissez le candidat dont le texte est lisible. Le solveur répond comme celui du TP1 avec une liste `candidates`.
+Upload endpoints accept plain-text files up to 1 MiB. The unknown-length solve endpoint returns candidates; the caller checks which plaintext is readable. Swagger exposes the file fields as upload controls.
 
-Pour envoyer un fichier texte avec longueur connue, utilisez `/api/vigenere/break/upload` avec les champs multipart `file` et `keyLength`. Pour le bonus, utilisez `/api/vigenere/solve/upload` avec seulement `file`; le serveur renvoie les candidats des longueurs 2 à 10. Les fichiers sont limités à 1 MiB. Swagger UI affiche un sélecteur de fichier pour ces routes.
+## TP3 · RSA toy and SHA-256
 
-Le module et les tests associés se trouvent dans `cipher/vigenere.go` et `cipher/cipher_test.go`. Les routes sont intégrées dans `internal/api/handler.go` et décrites dans `docs/openapi.yaml`.
+### Toy RSA
+
+The RSA module intentionally follows the assignment: validate distinct prime p and q, compute `n` and `phi`, check that e and phi are coprime, then search sequentially for d. The modular power operation uses repeated modular multiplication, not a built-in modular-exponentiation function. Text encryption maps A = 0 through Z = 25 and encrypts each letter as its own block. The toy module rejects n ≤ 25 and limits n to 10,000,000 to keep trial factoring and repeated multiplication bounded. **This is educational toy RSA and must not be used to protect real data.**
+
+| Endpoint | Request | Result |
+| --- | --- | --- |
+| `POST /api/rsa/keygen` | JSON `{p, q, e}` | `{p, q, n, phi, e, d}` |
+| `POST /api/rsa/encrypt` | JSON `{message, n, e}` | Numeric `{ciphertext}` blocks |
+| `POST /api/rsa/decrypt` | JSON `{ciphertext, n, d}` | `{plaintext}` |
+| `POST /api/rsa/crack` | JSON `{ciphertext, n, e}` | Factors, derived d, and decrypted plaintext |
+
+### SHA-256
+
+SHA-256 uses Go's standard `crypto/sha256` package. Digests are lowercase hexadecimal strings. File endpoints use multipart/form-data; each uploaded file is limited to 10 MiB.
+
+| Endpoint | Request | Result |
+| --- | --- | --- |
+| `POST /api/sha256/text` | JSON `{text}` | `{sha256}` |
+| `POST /api/sha256/file` | Multipart `file` | `{sha256}` |
+| `POST /api/sha256/compare` | Multipart `firstFile`, `secondFile` | `{identical, firstHash, secondHash}` |
+| `POST /api/sha256/bruteforce` | JSON `{sha256}` | Matching A–Z four-letter `{password}` for the TP challenge |
+
+The password search checks exactly the 456,976 strings from `AAAA` through `ZZZZ`, as required by the exercise. It is not a general password-recovery service.
+
+### TP3 challenge endpoint map
+
+- Flag RSA (given private key): `POST /api/rsa/decrypt` with the supplied ciphertext, `n`, and `d`.
+- Flag casse RSA (public key only): `POST /api/rsa/crack` with ciphertext, `n`, and `e`; the response includes recovered factors, `d`, and plaintext.
+- Bonus SHA-256 password: `POST /api/sha256/bruteforce` with the supplied digest as `sha256`.

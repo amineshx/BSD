@@ -29,6 +29,66 @@ type caesarRequest struct {
 	Key     int    `json:"key"`
 }
 
+type rsaKeyRequest struct {
+	P int64 `json:"p"`
+	Q int64 `json:"q"`
+	E int64 `json:"e"`
+}
+
+type rsaEncryptRequest struct {
+	Message string `json:"message"`
+	N       int64  `json:"n"`
+	E       int64  `json:"e"`
+}
+
+type rsaDecryptRequest struct {
+	Ciphertext []int64 `json:"ciphertext"`
+	N          int64   `json:"n"`
+	D          int64   `json:"d"`
+}
+
+type rsaCrackRequest struct {
+	Ciphertext []int64 `json:"ciphertext"`
+	N          int64   `json:"n"`
+	E          int64   `json:"e"`
+}
+
+type rsaDecryptResponse struct {
+	Plaintext string `json:"plaintext"`
+}
+
+type rsaCrackResponse struct {
+	P         int64  `json:"p"`
+	Q         int64  `json:"q"`
+	N         int64  `json:"n"`
+	Phi       int64  `json:"phi"`
+	E         int64  `json:"e"`
+	D         int64  `json:"d"`
+	Plaintext string `json:"plaintext"`
+}
+
+type shaTextRequest struct {
+	Text string `json:"text"`
+}
+
+type shaDigestRequest struct {
+	SHA256 string `json:"sha256"`
+}
+
+type shaDigestResponse struct {
+	SHA256 string `json:"sha256"`
+}
+
+type shaCompareResponse struct {
+	Identical  bool   `json:"identical"`
+	FirstHash  string `json:"firstHash"`
+	SecondHash string `json:"secondHash"`
+}
+
+type passwordResponse struct {
+	Password string `json:"password"`
+}
+
 type vigenereBreakRequest struct {
 	Message   string `json:"message"`
 	KeyLength int    `json:"keyLength"`
@@ -220,6 +280,103 @@ func handleAPI(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, vigenereBreakResponse{Key: key, Plaintext: plaintext})
 	case "vigenere/solve":
 		handleVigenereSolve(w, r)
+	case "rsa/keygen":
+		var request rsaKeyRequest
+		if !decodeRequest(w, r, &request) {
+			return
+		}
+		key, err := cipher.GenerateToyRSAKey(request.P, request.Q, request.E)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, key)
+	case "rsa/encrypt":
+		var request rsaEncryptRequest
+		if !decodeRequest(w, r, &request) {
+			return
+		}
+		ciphertext, err := cipher.EncryptRSA(request.Message, request.N, request.E)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, struct {
+			Ciphertext []int64 `json:"ciphertext"`
+		}{Ciphertext: ciphertext})
+	case "rsa/decrypt":
+		var request rsaDecryptRequest
+		if !decodeRequest(w, r, &request) {
+			return
+		}
+		plaintext, err := cipher.DecryptRSA(request.Ciphertext, request.N, request.D)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, rsaDecryptResponse{Plaintext: plaintext})
+	case "rsa/crack":
+		var request rsaCrackRequest
+		if !decodeRequest(w, r, &request) {
+			return
+		}
+		key, err := cipher.CrackToyRSA(request.N, request.E)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
+			return
+		}
+		plaintext, err := cipher.DecryptRSA(request.Ciphertext, key.N, key.D)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, errorResponse{Error: err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, rsaCrackResponse{
+			P: key.P, Q: key.Q, N: key.N, Phi: key.Phi, E: key.E, D: key.D, Plaintext: plaintext,
+		})
+	case "sha256/text":
+		var request shaTextRequest
+		if !decodeRequest(w, r, &request) {
+			return
+		}
+		writeJSON(w, http.StatusOK, shaDigestResponse{SHA256: cipher.SHA256Text(request.Text)})
+	case "sha256/file":
+		if !parseSmallMultipart(w, r) {
+			return
+		}
+		defer r.MultipartForm.RemoveAll()
+		content, ok := readMultipartField(w, r, "file")
+		if !ok {
+			return
+		}
+		writeJSON(w, http.StatusOK, shaDigestResponse{SHA256: cipher.SHA256Bytes(content)})
+	case "sha256/compare":
+		if !parseSmallMultipart(w, r) {
+			return
+		}
+		defer r.MultipartForm.RemoveAll()
+		first, ok := readMultipartField(w, r, "firstFile")
+		if !ok {
+			return
+		}
+		second, ok := readMultipartField(w, r, "secondFile")
+		if !ok {
+			return
+		}
+		identical, firstHash, secondHash := cipher.CompareSHA256(first, second)
+		writeJSON(w, http.StatusOK, shaCompareResponse{
+			Identical: identical, FirstHash: firstHash, SecondHash: secondHash,
+		})
+	case "sha256/bruteforce":
+		var request shaDigestRequest
+		if !decodeRequest(w, r, &request) {
+			return
+		}
+		password, err := cipher.BruteForceFourLetterPassword(request.SHA256)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, errorResponse{Error: err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, passwordResponse{Password: password})
 	case "substitution/encrypt", "substitution/decrypt", "transposition/encrypt", "transposition/decrypt":
 		var request keyedRequest
 		if !decodeRequest(w, r, &request) {
@@ -350,6 +507,43 @@ func handleVigenereSolveUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, vigenereSolveResponse{Candidates: candidates})
+}
+
+func parseSmallMultipart(w http.ResponseWriter, r *http.Request) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 22<<20)
+	if err := r.ParseMultipartForm(1 << 20); err != nil {
+		var maxBytesError *http.MaxBytesError
+		if errors.As(err, &maxBytesError) {
+			writeJSON(w, http.StatusRequestEntityTooLarge, errorResponse{Error: "multipart request exceeds the 22 MiB limit"})
+			return false
+		}
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "invalid multipart form: " + err.Error()})
+		return false
+	}
+	if r.MultipartForm == nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "multipart form is required"})
+		return false
+	}
+	return true
+}
+
+func readMultipartField(w http.ResponseWriter, r *http.Request, field string) ([]byte, bool) {
+	file, _, err := r.FormFile(field)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "a file is required in the '" + field + "' field"})
+		return nil, false
+	}
+	defer file.Close()
+	content, err := io.ReadAll(io.LimitReader(file, (10<<20)+1))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "could not read uploaded file from '" + field + "'"})
+		return nil, false
+	}
+	if len(content) > 10<<20 {
+		writeJSON(w, http.StatusRequestEntityTooLarge, errorResponse{Error: "each uploaded file must not exceed 10 MiB"})
+		return nil, false
+	}
+	return content, true
 }
 
 func handleVigenereSolve(w http.ResponseWriter, r *http.Request) {
